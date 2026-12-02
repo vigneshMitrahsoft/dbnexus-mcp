@@ -1,0 +1,45 @@
+{
+	"diagrams": [
+		{
+			"id": "diag_hrms_001",
+			"name": "HRMS Database",
+			"description": "Human Resource Management System",
+			"database_type": "PostgreSQL",
+			"tables": [
+				"employees",
+				"departments",
+				"designations",
+				"attendance",
+				"leave_requests"
+			],
+			"dbml": "Table departments {\n  id integer [primary key]\n  name varchar(100)\n}\n\nTable designations {\n  id integer [primary key]\n  title varchar(100)\n}\n\nTable employees {\n  id integer [primary key]\n  name varchar(100)\n  department_id integer\n  designation_id integer\n}\n\nTable attendance {\n  id integer [primary key]\n  employee_id integer\n  attendance_date date\n}\n\nTable leave_requests {\n  id integer [primary key]\n  employee_id integer\n  leave_type varchar(50)\n}\n\nRef: employees.department_id > departments.id\nRef: employees.designation_id > designations.id\nRef: attendance.employee_id > employees.id\nRef: leave_requests.employee_id > employees.id"
+		},
+		{
+			"id": "diag_ecommerce_001",
+			"name": "E-commerce Database",
+			"description": "Online shopping platform",
+			"database_type": "MySQL",
+			"tables": [
+				"customers",
+				"products",
+				"orders",
+				"order_items",
+				"payments"
+			],
+			"dbml": "Table customers {\n  id integer [primary key]\n  name varchar(100)\n}\n\nTable products {\n  id integer [primary key]\n  name varchar(100)\n  price decimal\n}\n\nTable orders {\n  id integer [primary key]\n  customer_id integer\n}\n\nTable order_items {\n  id integer [primary key]\n  order_id integer\n  product_id integer\n}\n\nTable payments {\n  id integer [primary key]\n  order_id integer\n  amount decimal\n}\n\nRef: orders.customer_id > customers.id\nRef: order_items.order_id > orders.id\nRef: order_items.product_id > products.id\nRef: payments.order_id > orders.id"
+		},
+		{
+			"id": "diag_crm_001",
+			"name": "CRM Database",
+			"description": "Customer Relationship Management",
+			"database_type": "SQL Server",
+			"tables": [
+				"companies",
+				"contacts",
+				"deals",
+				"activities"
+			],
+			"dbml": "Table companies {\n  id integer [primary key]\n  name varchar(150)\n}\n\nTable contacts {\n  id integer [primary key]\n  company_id integer\n  name varchar(100)\n}\n\nTable deals {\n  id integer [primary key]\n  company_id integer\n  amount decimal\n}\n\nTable activities {\n  id integer [primary key]\n  contact_id integer\n  activity_type varchar(50)\n}\n\nRef: contacts.company_id > companies.id\nRef: deals.company_id > companies.id\nRef: activities.contact_id > contacts.id"
+		}
+	]
+}
