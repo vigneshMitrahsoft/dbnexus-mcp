@@ -1,51 +1,36 @@
-import os
 from typing import Any
 
 import httpx
 
+from config import require_env
+
 REQUEST_TIMEOUT_SECONDS = 30.0
-
-
-def get_base_url() -> str:
-    """Return the configured dbNexus Node.js internal API base URL from env."""
-    base_url = os.getenv("DBNEXUS_API_BASE_URL", "").strip().rstrip("/")
-    if not base_url:
-        raise ValueError("DBNEXUS_API_BASE_URL environment variable is required")
-    return base_url
-
-
-def get_internal_secret() -> str:
-    """Return the shared internal secret for X-Internal-MCP-Key."""
-    secret = os.getenv("INTERNAL_SECRET", "").strip()
-    if not secret:
-        raise ValueError("INTERNAL_SECRET environment variable is required")
-    return secret
 
 
 async def _request(
     method: str,
     path: str,
-    user_id: str,
+    token: str | None,
     *,
     params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute an authenticated internal HTTP request against the Node.js MCP API."""
+    """Execute an HTTP request against the dbNexus Public API forwarding the Bearer token."""
     try:
-        base_url = get_base_url()
-        internal_secret = get_internal_secret()
+        base_url = require_env("DBNEXUS_API_BASE_URL").rstrip("/")
     except ValueError as exc:
         return {
-            "success": False,
             "statusCode": 500,
             "error": "Configuration Error",
             "message": str(exc),
         }
 
-    headers = {
-        "X-Internal-MCP-Key": internal_secret,
-        "X-DbNexus-User": str(user_id),
+    headers: dict[str, str] = {
         "Accept": "application/json",
+        "Content-Type": "application/json",
     }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
 
     try:
         async with httpx.AsyncClient(
@@ -57,10 +42,10 @@ async def _request(
                 url=path,
                 headers=headers,
                 params=params,
+                json=json_body,
             )
     except httpx.RequestError as exc:
         return {
-            "success": False,
             "statusCode": 502,
             "error": "Bad Gateway",
             "message": f"Failed to reach dbNexus backend at {base_url}: {exc}",
@@ -70,7 +55,6 @@ async def _request(
         data = response.json()
     except ValueError:
         return {
-            "success": False,
             "statusCode": response.status_code,
             "message": response.text or response.reason_phrase,
         }
@@ -78,28 +62,65 @@ async def _request(
     if isinstance(data, dict):
         return data
 
-    return {"success": not response.is_error, "statusCode": response.status_code, "data": data}
+    return {"statusCode": response.status_code, "data": data}
 
 
 async def list_diagrams(
-    user_id: str,
-    search: str = "",
-    page: int = 1,
-    limit: int = 20,
+    token: str | None,
+    workspace_id: int | None = None,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
-    """List diagrams belonging to the authenticated user."""
-    params: dict[str, Any] = {
-        "page": page,
-        "limit": limit,
-    }
-    if search:
-        params["search"] = search
-    return await _request("GET", "/api/mcp/diagrams", user_id, params=params)
+    """List diagrams created by the authenticated user, optionally filtered by workspace."""
+    params: dict[str, Any] = {}
+    if workspace_id is not None:
+        params["workspaceId"] = workspace_id
+    if user_id is not None:
+        params["userId"] = user_id
+    return await _request("GET", "/public/v1/diagrams", token, params=params or None)
 
 
 async def get_diagram(
-    user_id: str,
-    diagram_id: str,
+    token: str | None,
+    diagram_id: int,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
-    """Retrieve a single diagram including its DBML for the authenticated user."""
-    return await _request("GET", f"/api/mcp/diagrams/{diagram_id}", user_id)
+    """Retrieve a single diagram by ID for the authenticated user."""
+    params: dict[str, Any] = {}
+    if user_id is not None:
+        params["userId"] = user_id
+    return await _request(
+        "GET",
+        f"/public/v1/diagrams/{diagram_id}",
+        token,
+        params=params or None,
+    )
+
+
+async def create_diagram(
+    token: str | None,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Create a new diagram in dbNexus."""
+    return await _request("POST", "/public/v1/diagrams", token, json_body=payload)
+
+
+async def update_diagram(
+    token: str | None,
+    diagram_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Update an existing diagram in dbNexus."""
+    return await _request(
+        "PUT",
+        f"/public/v1/diagrams/{diagram_id}",
+        token,
+        json_body=payload,
+    )
+
+
+async def delete_diagram(
+    token: str | None,
+    diagram_id: int,
+) -> dict[str, Any]:
+    """Delete an existing diagram in dbNexus."""
+    return await _request("DELETE", f"/public/v1/diagrams/{diagram_id}", token)

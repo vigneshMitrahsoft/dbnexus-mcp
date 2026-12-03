@@ -10,11 +10,23 @@ from jwt import InvalidTokenError, PyJWKClient, PyJWKClientError
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-SCOPES_SUPPORTED = ["diagram:list", "diagram:read"]
+from config import require_env
+
 PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
+
+TOOL_SCOPES: dict[str, str] = {
+    "list_diagrams": "diagram:list",
+    "get_diagram": "diagram:read",
+    "create_diagram": "diagram:create",
+    "update_diagram": "diagram:update",
+    "delete_diagram": "diagram:delete",
+}
 
 current_oauth_claims: contextvars.ContextVar[dict[str, Any] | None] = (
     contextvars.ContextVar("current_oauth_claims", default=None)
+)
+current_bearer_token: contextvars.ContextVar[str | None] = (
+    contextvars.ContextVar("current_bearer_token", default=None)
 )
 
 
@@ -28,13 +40,8 @@ class OAuthSettings:
 
 def get_oauth_settings() -> OAuthSettings:
     """Load OAuth 2.1 / JWKS configuration from environment variables."""
-    auth_server_url = os.getenv("AUTH_SERVER_URL", "").strip().rstrip("/")
-    mcp_resource_url = os.getenv("MCP_RESOURCE_URL", "").strip().rstrip("/")
-    if not auth_server_url:
-        raise ValueError("AUTH_SERVER_URL environment variable is required")
-    if not mcp_resource_url:
-        raise ValueError("MCP_RESOURCE_URL environment variable is required")
-
+    auth_server_url = require_env("AUTH_SERVER_URL").rstrip("/")
+    mcp_resource_url = require_env("MCP_RESOURCE_URL").rstrip("/")
     jwks_uri = (
         os.getenv("JWKS_URI", "").strip()
         or f"{auth_server_url}/.well-known/jwks.json"
@@ -58,7 +65,7 @@ def build_protected_resource_metadata() -> dict[str, Any]:
     return {
         "resource": settings.mcp_resource_url,
         "authorization_servers": [settings.auth_server_url],
-        "scopes_supported": SCOPES_SUPPORTED,
+        "scopes_supported": list(TOOL_SCOPES.values()),
         "bearer_methods_supported": ["header"],
     }
 
@@ -137,15 +144,37 @@ class OAuthBearerMiddleware:
             return
 
         if path == "/mcp":
-            token = self._extract_bearer_token(scope)
-            if not token:
+            try:
+                bypass_claims = self._dev_bypass_claims()
+            except ValueError as exc:
+                response = JSONResponse(
+                    {"error": "server_error", "error_description": str(exc)},
+                    status_code=500,
+                )
+                await response(scope, receive, send)
+                return
+
+            incoming_token = self._extract_bearer_token(scope)
+
+            if bypass_claims is not None:
+                dev_token = incoming_token or os.getenv("DEV_TEST_TOKEN", "").strip()
+                claims_ctx = current_oauth_claims.set(bypass_claims)
+                token_ctx = current_bearer_token.set(dev_token)
+                try:
+                    await self.app(scope, receive, send)
+                finally:
+                    current_bearer_token.reset(token_ctx)
+                    current_oauth_claims.reset(claims_ctx)
+                return
+
+            if not incoming_token:
                 await self._send_unauthorized(
                     scope, receive, send, "Missing Bearer access token"
                 )
                 return
 
             try:
-                claims = await asyncio.to_thread(_verifier.verify, token)
+                claims = await asyncio.to_thread(_verifier.verify, incoming_token)
             except ValueError as exc:
                 response = JSONResponse(
                     {"error": "server_error", "error_description": str(exc)},
@@ -159,14 +188,26 @@ class OAuthBearerMiddleware:
                 )
                 return
 
-            ctx_token = current_oauth_claims.set(claims)
+            claims_ctx = current_oauth_claims.set(claims)
+            token_ctx = current_bearer_token.set(incoming_token)
             try:
                 await self.app(scope, receive, send)
             finally:
-                current_oauth_claims.reset(ctx_token)
+                current_bearer_token.reset(token_ctx)
+                current_oauth_claims.reset(claims_ctx)
             return
 
         await self.app(scope, receive, send)
+
+    @staticmethod
+    def _dev_bypass_claims() -> dict[str, Any] | None:
+        if os.getenv("SKIP_JWT_AUTH", "").strip().lower() not in {"1", "true", "yes"}:
+            return None
+        dev_user_id = require_env("DEV_TEST_USER_ID")
+        return {
+            "sub": dev_user_id,
+            "scope": " ".join(TOOL_SCOPES.values()),
+        }
 
     @staticmethod
     def _extract_bearer_token(scope: Scope) -> str | None:
