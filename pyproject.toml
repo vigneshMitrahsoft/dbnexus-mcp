@@ -1,0 +1,17 @@
+[tool.poetry]
+name = "dbnexus-mcp"
+version = "0.1.0"
+description = "Python MCP server for dbNexus database diagrams"
+readme = "README.md"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.12"
+mcp = { extras = ["cli"], version = ">=1.26,<2.0" }
+httpx = "^0.28.0"
+python-dotenv = "^1.0.1"
+PyJWT = { extras = ["crypto"], version = "^2.10.0" }
+
+[build-system]
+requires = ["poetry-core>=1.0.0"]
+build-backend = "poetry.core.masonry.api"
