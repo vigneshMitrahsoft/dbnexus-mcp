@@ -128,7 +128,27 @@ class OAuthBearerMiddleware:
         path = scope.get("path", "")
         method = scope.get("method", "GET").upper()
 
+        if path == "/health" and method == "GET":
+            response = JSONResponse(
+                {
+                    "status": "ok",
+                    "service": "dbnexus-mcp-server",
+                    "transport": "http",
+                },
+                status_code=200,
+            )
+            await response(scope, receive, send)
+            return
+
         if path == PROTECTED_RESOURCE_METADATA_PATH and method == "GET":
+            if self._dev_bypass_claims() is not None:
+                response = JSONResponse(
+                    {"error": "not_found", "error_description": "OAuth disabled in SKIP_JWT_AUTH mode"},
+                    status_code=404,
+                )
+                await response(scope, receive, send)
+                return
+
             try:
                 metadata = build_protected_resource_metadata()
             except ValueError as exc:
